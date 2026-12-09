@@ -24,8 +24,8 @@
 
 typedef struct
 {
-    char     src[10];        /* callsigns, up to 9 characters */
-    char     dst[10];        /* "@ALL" for broadcast */
+    char     src[16];        /* callsigns, up to 9 characters (longer ones are refused, not cut) */
+    char     dst[16];        /* "@ALL" for broadcast, "#" and up to 8 characters for a hash address */
     int      can;            /* 0..15 */
     int      meta_kind;      /* M17TX_META_*, ignored with AES (META = nonce) */
     char     meta_text[53];  /* text, up to 52 bytes UTF-8, up to 4 blocks */
@@ -36,7 +36,7 @@ typedef struct
     int      bearing;
     int      gnss_validity;  /* M17_GNSS_* bits */
     /* ECD */
-    char     ecd_cf1[10], ecd_cf2[10];
+    char     ecd_cf1[16], ecd_cf2[16];
     /* encryption */
     int      enc;            /* M17TX_ENC_* */
     int      aes_bits;       /* 128, 192 or 256 */
@@ -52,7 +52,8 @@ typedef struct m17tx m17tx_t;
 
 m17tx_t* m17tx_create(void);
 void     m17tx_destroy(m17tx_t* tx);
-/* returns 0, or a negative number when the configuration cannot be used: -1 no source callsign, -2 CAN, -3 zero
+/* returns 0, or a negative number when the configuration cannot be used: -1 a callsign (source, destination or
+   ECD) is missing or cannot be encoded, or the source is a hash address, -2 CAN, -3 zero
    scrambler seed, -4 private key, -5 encryption or META kind out of range, -6 key size */
 int      m17tx_configure(m17tx_t* tx, const m17tx_config_t* cfg);
 

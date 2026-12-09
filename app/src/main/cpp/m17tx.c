@@ -9,7 +9,6 @@
  */
 #include "m17tx.h"
 
-#include <ctype.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,11 +85,12 @@ void m17tx_destroy(m17tx_t* tx)
     free(tx);
 }
 
-static void upper9(char* dst, const char* src)
+/* a callsign as libm17 encodes it (M17 Specification 2.2.0): up to 9 characters of the M17 alphabet (lowercase is
+   accepted), # and up to 8, or @ALL; 0, or -1 when it cannot be encoded. A hash address is never the source. */
+static int callsign(uint8_t out[6], const char* s, int source)
 {
-    int i = 0;
-    for (; src[i] && i < 9; i++) dst[i] = (char)toupper((unsigned char)src[i]);
-    dst[i] = 0;
+    if (source && s[0] == '#') return -1;
+    return encode_callsign_bytes(out, s) ? -1 : 0;
 }
 
 static uint16_t type_word(const m17tx_t* tx)
@@ -108,11 +108,11 @@ int m17tx_configure(m17tx_t* tx, const m17tx_config_t* cfg)
 {
     tx->cfg = *cfg;
     m17tx_config_t* c = &tx->cfg;
-    char src[10], dst[10];
-    upper9(src, c->src);
-    upper9(dst, c->dst);
-    if (!src[0]) return -1;
-    if (!dst[0]) strcpy(dst, "@ALL");
+    uint8_t src[6], dst[6], ecd[6];
+    if (!c->src[0]) return -1;
+    if (callsign(src, c->src, 1) || callsign(dst, c->dst[0] ? c->dst : "@ALL", 0)) return -1;
+    if (c->enc == M17TX_ENC_NONE && c->meta_kind == M17TX_META_ECD && c->ecd_cf1[0] &&
+        (callsign(ecd, c->ecd_cf1, 0) || (c->ecd_cf2[0] && callsign(ecd, c->ecd_cf2, 0)))) return -1;
     if (c->can < 0 || c->can > 15) return -2;
     if (c->enc < M17TX_ENC_NONE || c->enc > M17TX_ENC_AES) return -5;
     if (c->meta_kind < M17TX_META_TEXT || c->meta_kind > M17TX_META_ECD) return -5;
@@ -138,8 +138,8 @@ int m17tx_configure(m17tx_t* tx, const m17tx_config_t* cfg)
     }
 
     memset(&tx->lsf, 0, sizeof(tx->lsf));
-    encode_callsign_bytes(tx->lsf.src, src);
-    encode_callsign_bytes(tx->lsf.dst, dst);
+    memcpy(tx->lsf.src, src, 6);
+    memcpy(tx->lsf.dst, dst, 6);
     uint16_t t = type_word(tx);
     tx->lsf.type[0] = t >> 8;
     tx->lsf.type[1] = t & 0xFF;
@@ -166,12 +166,9 @@ int m17tx_configure(m17tx_t* tx, const m17tx_config_t* cfg)
             set_LSF_meta_position(&tx->lsf, (uint8_t)c->gnss_source, (uint8_t)c->gnss_station, c->lat, c->lon,
                                   (uint8_t)c->gnss_validity, c->alt_m, (uint16_t)c->bearing, c->speed_kmh, 0.0f);
         }
-        else if (c->meta_kind == M17TX_META_ECD)
+        else if (c->meta_kind == M17TX_META_ECD && c->ecd_cf1[0])
         {
-            char cf1[10], cf2[10];
-            upper9(cf1, c->ecd_cf1);
-            upper9(cf2, c->ecd_cf2);
-            set_LSF_meta_ecd(&tx->lsf, cf1, cf2);
+            set_LSF_meta_ecd(&tx->lsf, c->ecd_cf1, c->ecd_cf2); /* checked above; an empty field 2 is unused */
         }
     }
     /* set_LSF_meta_* rewrite META only; TYPE stays ours */

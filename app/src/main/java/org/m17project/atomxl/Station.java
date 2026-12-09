@@ -687,7 +687,7 @@ final class Station implements Radio.Events, Audio.Sink {
                 if (loc.hasSpeed() && loc.hasBearing()) { sp = loc.getSpeed() * 3.6f; br = Math.round(loc.getBearing()); v |= 1 << 1; }
             }
             return M17Native.txConfigure(txh, cfg.src().trim(), dst.trim(), cfg.can(), loc != null ? M17Native.META_GNSS : M17Native.META_TEXT, "",
-                    la, lo, al, sp, br, cfg.station(), v, "", "", M17Native.ENC_NONE, 128, null, 8, 0, false, null) == 0 ? null : "the encoder refused the callsigns or CAN";
+                    la, lo, al, sp, br, cfg.station(), v, "", "", M17Native.ENC_NONE, 128, null, 8, 0, false, null) == 0 ? null : "the encoder refused the callsigns (A-Z, 0-9, space, - / ., up to 9; # only as the destination)";
         }
         double lat = 0, lon = 0; float alt = 0, spd = 0; int brg = 0, validity = 0;
         if (cfg.metaKind() == M17Native.META_GNSS) {
@@ -706,6 +706,7 @@ final class Station implements Radio.Events, Audio.Sink {
         if (cfg.sign() && (priv == null || priv.length != 32)) return "signing needs a private key (M17 tab: Generate)";
         int r = M17Native.txConfigure(txh, cfg.src().trim(), dst.trim(), cfg.can(), cfg.metaKind(), cfg.metaText(),
                 lat, lon, alt, spd, brg, cfg.station(), validity, cfg.ecd1(), cfg.ecd2(), enc, cfg.aesBits(), aes, cfg.scramBits(), sd, cfg.sign(), priv);
+        if (r == -1) return "invalid callsign: A-Z, 0-9, space, - / ., up to 9 (# and up to 8 only as the destination, @ALL)";
         return r == 0 ? null : "the encoder refused the settings (" + r + ")";
     }
 

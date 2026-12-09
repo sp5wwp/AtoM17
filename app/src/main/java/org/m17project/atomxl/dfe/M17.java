@@ -45,24 +45,40 @@ public final class M17 {
         return crc & 0xFFFF;
     }
 
-    /** A callsign as the 48-bit base-40 address (6 bytes, big-endian); "@ALL" is the broadcast address. */
+    /** A callsign as the 48-bit base-40 address (6 bytes, big-endian), as in M17 Specification 2.2.0: up to 9
+     *  characters, "#" and up to 8 (a hash address), or "@ALL" (broadcast, any case). Lowercase is accepted;
+     *  IllegalArgumentException for a character outside the alphabet, too many characters, or an empty or blank one. */
     public static byte[] callsign(String s) {
         long v;
-        if (s.equals("@ALL")) v = 0xFFFFFFFFFFFFL;
-        else { v = 0; String u = s.toUpperCase(Locale.US); for (int i = Math.min(9, u.length()) - 1; i >= 0; i--) { int c = CHARS.indexOf(u.charAt(i)); v = v * 40 + Math.max(0, c); } }
+        if (s.equalsIgnoreCase("@ALL")) v = 0xFFFFFFFFFFFFL;
+        else {
+            if (s.length() > 9) throw new IllegalArgumentException("callsign longer than 9 characters: " + s);
+            int start = s.startsWith("#") ? 1 : 0;
+            v = 0;
+            for (int i = s.length() - 1; i >= start; i--) {
+                char ch = s.charAt(i); if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+                int c = CHARS.indexOf(ch);
+                if (c < 0) throw new IllegalArgumentException("not in the M17 alphabet: " + s);
+                v = v * 40 + c;
+            }
+            if (v == 0) throw new IllegalArgumentException("empty or blank callsign");
+            if (start == 1) v += 262144000000000L;   // 40^9
+        }
         byte[] b = new byte[6]; for (int i = 5; i >= 0; i--) { b[i] = (byte) v; v >>>= 8; } return b;
     }
     public static String callsign(byte[] b, int off) {
         long v = 0; for (int i = 0; i < 6; i++) v = (v << 8) | (b[off + i] & 0xFF);
         if (v == 0xFFFFFFFFFFFFL) return "@ALL";
         if (v == 0) return "";
-        if (v >= 262144000000000L) return v < 268697600000000L ? "#" + base40(v - 262144000000000L) : "?";   // # (hash) address range, reserved
+        if (v == 262144000000000L) return "";   // 40^9, reserved
+        if (v >= 262144000000000L) return v < 268697600000000L ? "#" + base40(v - 262144000000000L) : "?";   // # (hash) address range, application range
         return base40(v);
     }
     private static String base40(long v) { StringBuilder sb = new StringBuilder(); while (v > 0) { sb.append(CHARS.charAt((int) (v % 40))); v /= 40; } return sb.toString().trim(); }
 
     static int golay(int d) { int c = 0; for (int i = 0; i < 12; i++) if ((d & (1 << i)) != 0) c ^= GOLAY[i]; return (d << 12) | c; }
-    /** Nearest Golay(24,12) codeword: {data, bit errors}. */
+    /** Nearest Golay(24,12) codeword: {data, bit errors}. With 4 errors six codewords are equally near, so the
+     *  data is a guess: callers treat 4 or more as uncorrectable. */
     static int[] golayDecode(int cw) { int best = 0, bd = 99; for (int d = 0; d < 4096; d++) { int e = Integer.bitCount(GOLAY_TABLE[d] ^ cw); if (e < bd) { bd = e; best = d; } } return new int[] { best, bd }; }
 
     // ---- encoding ------------------------------------------------------------------------------------
@@ -187,6 +203,7 @@ public final class M17 {
         for (int k = 0; k < 4; k++) {
             int cw = 0; for (int j = 0; j < 24; j++) cw = (cw << 1) | (soft[24 * k + j] > 0 ? 1 : 0);
             int[] d = golayDecode(cw); lich = (lich << 12) | d[0]; errs += d[1];
+            if (d[1] >= 4) errs = 99;   // ambiguous: the LICH chunk is dropped
         }
         byte[] lb = new byte[6]; for (int i = 5; i >= 0; i--) { lb[i] = (byte) lich; lich >>>= 8; }
         float[] met = new float[1];
