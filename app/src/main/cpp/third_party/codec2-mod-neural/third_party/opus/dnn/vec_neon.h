@@ -205,83 +205,51 @@ static inline void vec_sigmoid(float *y, const float *x, int N)
 }
 #endif
 
+/* The weights in blocks of 16 (or 8) outputs, one input after the other, as
+ * fargan_pack_weights() orders them: read in sequence. In the order of the
+ * model each step is a new cache line, which costs more than the arithmetic
+ * on a core with a small cache. */
 static inline void sgemv16x1(float *out, const float *weights, int rows, int cols, int col_stride, const float *x)
 {
-    int i, j;
-    for (i=0;i<rows;i+=16)
-    {
-	float * restrict y = &out[i];
-
-	/* keep y[0..15] in registers for duration of inner loop */
-
-	float32x4_t y0_3 = vdupq_n_f32(0);
-	float32x4_t y4_7 = vdupq_n_f32(0);
-	float32x4_t y8_11 = vdupq_n_f32(0);
-	float32x4_t y12_15 = vdupq_n_f32(0);
-
-	for (j=0;j<cols;j++)
-	{
-	    const float * restrict w;
-	    float32x4_t wvec0_3, wvec4_7, wvec8_11, wvec12_15;
-	    float32x4_t xj;
-
-	    w = &weights[j*col_stride + i];
-	    wvec0_3 = vld1q_f32(&w[0]);
-	    wvec4_7 = vld1q_f32(&w[4]);
-	    wvec8_11 = vld1q_f32(&w[8]);
-	    wvec12_15 = vld1q_f32(&w[12]);
-
-	    xj = vld1q_dup_f32(&x[j]);
-
-	    y0_3 = vmlaq_f32(y0_3, wvec0_3, xj);
-	    y4_7 = vmlaq_f32(y4_7, wvec4_7, xj);
-	    y8_11 = vmlaq_f32(y8_11, wvec8_11, xj);
-	    y12_15 = vmlaq_f32(y12_15, wvec12_15, xj);
-	}
-
-	/* save y[0..15] back to memory */
-
-	vst1q_f32(&y[0], y0_3);
-	vst1q_f32(&y[4], y4_7);
-	vst1q_f32(&y[8], y8_11);
-	vst1q_f32(&y[12], y12_15);
-
-    }
+   int i, j;
+   (void)col_stride;
+   for (i=0;i<rows;i+=16)
+   {
+      float32x4_t y0 = vdupq_n_f32(0), y1 = y0, y2 = y0, y3 = y0;
+      const float *w = &weights[i*cols];
+      for (j=0;j<cols;j++,w+=16)
+      {
+         const float32x4_t xj = vld1q_dup_f32(&x[j]);
+         __builtin_prefetch(w + 128);
+         y0 = vmlaq_f32(y0, vld1q_f32(&w[0]), xj);
+         y1 = vmlaq_f32(y1, vld1q_f32(&w[4]), xj);
+         y2 = vmlaq_f32(y2, vld1q_f32(&w[8]), xj);
+         y3 = vmlaq_f32(y3, vld1q_f32(&w[12]), xj);
+      }
+      vst1q_f32(&out[i], y0);
+      vst1q_f32(&out[i+4], y1);
+      vst1q_f32(&out[i+8], y2);
+      vst1q_f32(&out[i+12], y3);
+   }
 }
 
 static inline void sgemv8x1(float *out, const float *weights, int rows, int cols, int col_stride, const float *x)
 {
-    int i, j;
-    for (i=0;i<rows;i+=8)
-    {
-    float * restrict y = &out[i];
-
-    /* keep y[0..15] in registers for duration of inner loop */
-
-    float32x4_t y0_3 = vdupq_n_f32(0);
-    float32x4_t y4_7 = vdupq_n_f32(0);
-
-    for (j=0;j<cols;j++)
-    {
-        const float * restrict w;
-        float32x4_t wvec0_3, wvec4_7;
-        float32x4_t xj;
-
-        w = &weights[j*col_stride + i];
-        wvec0_3 = vld1q_f32(&w[0]);
-        wvec4_7 = vld1q_f32(&w[4]);
-
-        xj = vld1q_dup_f32(&x[j]);
-
-        y0_3 = vmlaq_f32(y0_3, wvec0_3, xj);
-        y4_7 = vmlaq_f32(y4_7, wvec4_7, xj);
-    }
-
-    /* save y[0..15] back to memory */
-
-    vst1q_f32(&y[0], y0_3);
-    vst1q_f32(&y[4], y4_7);
-    }
+   int i, j;
+   (void)col_stride;
+   for (i=0;i<rows;i+=8)
+   {
+      float32x4_t y0 = vdupq_n_f32(0), y1 = y0;
+      const float *w = &weights[i*cols];
+      for (j=0;j<cols;j++,w+=8)
+      {
+         const float32x4_t xj = vld1q_dup_f32(&x[j]);
+         y0 = vmlaq_f32(y0, vld1q_f32(&w[0]), xj);
+         y1 = vmlaq_f32(y1, vld1q_f32(&w[4]), xj);
+      }
+      vst1q_f32(&out[i], y0);
+      vst1q_f32(&out[i+4], y1);
+   }
 }
 
 static inline void sgemv(float *out, const float *weights, int rows, int cols, int col_stride, const float *x)

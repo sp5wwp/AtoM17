@@ -33,8 +33,8 @@ receiver would not have.
 * Opus describes FARGAN as about 0.6 GFLOPS
 * measured: about 1.6 ms of CPU time per 20 ms frame on one x86-64 core (Xeon 2.1 GHz, AVX2), about 8 percent of that core
 
-The ARM64 build uses NEON automatically. It was checked under emulation only,
-speed on real ARM hardware is still to be measured.
+The ARM64 build uses NEON automatically. Measured on one Cortex-A55 at 1.7 GHz
+(NXP i.MX93, LinHT): 8.8 ms of CPU time per 20 ms frame, about 44 percent of that core.
 
 ## Building
 

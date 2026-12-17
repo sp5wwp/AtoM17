@@ -168,6 +168,40 @@ void fargan_cont(FARGANState *st, const float *pcm0, const float *features0)
 }
 
 
+#if defined(__ARM_NEON) && !defined(DISABLE_NEON)
+#include <stdlib.h>
+#include <string.h>
+/* The float weights of every layer in the order in which vec_neon.h reads
+ * them. Once for all decoders with the same weights. */
+static void fargan_pack_weights(FARGAN *m)
+{
+  enum { LAYERS = sizeof(FARGAN) / sizeof(LinearLayer) };
+  static float *packed[LAYERS];
+  static const float *from[LAYERS]; /* what packed[] was made of */
+  LinearLayer *l = (LinearLayer *)m;
+  int k, b, i, j;
+  for (k = 0; k < LAYERS; k++) {
+    const int rows = l[k].nb_outputs, cols = l[k].nb_inputs;
+    const int block = rows % 16 == 0 ? 16 : rows % 8 == 0 ? 8 : 0;
+    const float *w = l[k].float_weights;
+    if (!w || l[k].weights_idx || !block) continue;
+    if (from[k] != w) {
+      float *p = aligned_alloc(64, ((size_t)rows * cols * sizeof(float) + 63) / 64 * 64);
+      if (!p) abort();
+      for (b = 0; b < rows; b += block)
+        for (j = 0; j < cols; j++)
+          for (i = 0; i < block; i++)
+            p[b * cols + j * block + i] = w[j * rows + b + i];
+      packed[k] = p; /* an older one may be in use */
+      from[k] = w;
+    }
+    l[k].float_weights = packed[k];
+  }
+}
+#else
+#define fargan_pack_weights(m) ((void)(m))
+#endif
+
 void fargan_init(FARGANState *st)
 {
   int ret;
@@ -175,6 +209,7 @@ void fargan_init(FARGANState *st)
   st->arch = opus_select_arch();
 #ifndef USE_WEIGHTS_FILE
   ret = init_fargan(&st->model, fargan_arrays);
+  if (ret == 0) fargan_pack_weights(&st->model);
 #else
   ret = 0;
 #endif
@@ -186,6 +221,7 @@ int fargan_load_model(FARGANState *st, const void *data, int len) {
   int ret;
   if (parse_weights(&list, data, len) < 0) return -1;
   ret = init_fargan(&st->model, list);
+  if (ret == 0) fargan_pack_weights(&st->model);
   opus_free(list);
   if (ret == 0) return 0;
   else return -1;
